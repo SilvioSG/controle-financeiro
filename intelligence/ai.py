@@ -45,16 +45,17 @@ def ia_disponivel() -> bool:
 
 
 @st.cache_resource(show_spinner=False)
-def _client(api_key: str):
+def _client(api_key: str, api_version: str = "v1beta"):
     from google import genai
-    return genai.Client(api_key=api_key)
+    from google.genai import types
+    return genai.Client(api_key=api_key, http_options=types.HttpOptions(api_version=api_version))
 
 
 def _get_client():
     key = get_gemini_api_key()
     if not key:
         raise RuntimeError("SEM_CHAVE")
-    return _client(key)
+    return _client(key, "v1beta")
 
 
 def render_config_chave(key: str = "ia_key_input") -> bool:
