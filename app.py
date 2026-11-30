@@ -77,7 +77,7 @@ def modal_nova_transacao():
             co_keys = list(co.keys())
             default_idx = 0
             if desc_tx.strip():
-                sug_id, _ = sugerir_categoria(conn, desc_tx)
+                sug_id, _ = sugerir_categoria(conn, desc_tx, tipo=tipo_tx)
                 if sug_id:
                     for i, (_, v) in enumerate(co.items()):
                         if v == sug_id:
@@ -406,6 +406,7 @@ opcoes_abas = {
     "🛡️ Metas": "metas",
     "💹 Investimentos": "investimentos",
     "💡 Insights": "insights",
+    "🤖 Assistente IA": "assistente",
     "📁 Categorias": "categorias",
 }
 
@@ -455,3 +456,6 @@ elif aba_slug == "categorias":
     render_categorias(ctx)
 elif aba_slug == "metas":
     render_metas(ctx)
+elif aba_slug == "assistente":
+    from tabs.assistente import render as render_assistente
+    render_assistente(ctx)

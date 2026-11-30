@@ -6,10 +6,11 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 
-from core.utils import fmt, get_pref, MESES_PT, get_taxa_simples, get_gemini_api_key, PLOTLY_LAYOUT
+from core.utils import fmt, get_pref, MESES_PT, get_taxa_simples, PLOTLY_LAYOUT
 from core.database import read_sql
 from components.cards import sec, ring_progress
 from intelligence.insights import gerar_insights
+from intelligence import ai
 
 
 def render(ctx):
@@ -27,6 +28,25 @@ def render(ctx):
     dias_mes = ctx["dias_mes"]
     taxa_simples = ctx.get("taxa_simples", get_taxa_simples())
 
+    # ══════════════════════════════════════════════════════════════════
+    # RESUMO EXECUTIVO DO MÊS (IA)
+    # ══════════════════════════════════════════════════════════════════
+    sec("🤖", f"Resumo do Mês pela IA · {MESES_PT[mes_sel]}/{ano_sel}")
+    if ai.ia_disponivel():
+        ai.render_analise(
+            conn, ctx,
+            chave=f"resumo:{prefixo_mes}",
+            titulo="📝 Resumo Executivo",
+            rotulo_botao="✨ Gerar resumo",
+            instrucao=(
+                "Escreva um RESUMO EXECUTIVO curto (máximo 120 palavras) do mês analisado: "
+                "1 frase sobre o resultado geral, 2-3 bullets com os destaques (positivos e negativos, com valores) "
+                "e 1 recomendação prioritária para o próximo mês. Não use títulos."
+            ),
+        )
+    else:
+        st.caption("Configure a chave do Gemini (aba 🤖 Assistente IA) para receber um resumo automático do mês.")
+    st.html("<br>")
     # ══════════════════════════════════════════════════════════════════
     # RADAR DE SAÚDE FINANCEIRA
     # ══════════════════════════════════════════════════════════════════
@@ -164,67 +184,23 @@ def render(ctx):
 
     # ── IA Consultor de Custos ─────────────────────────────────────────
     with st.expander("🤖 Consultor de Redução de Custos (IA Gemini)", expanded=False):
-        st.markdown("A Inteligência Artificial analisa seus gastos reais deste mês e sugere cortes práticos e metas de economia.")
-        saved_key = get_gemini_api_key()
-        if saved_key:
-            api_key_custos = saved_key
-            st.caption("🔑 Chave da API Gemini carregada automaticamente.")
-        else:
-            api_key_custos = st.text_input(
-                "Chave de API do Google Gemini", type="password",
-                key="gemini_key_custos",
-                help="Pegue sua chave gratuitamente no Google AI Studio (aistudio.google.com) ou salve em [gemini] api_key no secrets.toml.",
-            )
-            if api_key_custos:
-                st.session_state["gemini_api_key_shared"] = api_key_custos
-
-        if st.button("✨ Analisar Meus Gastos com IA", type="primary", use_container_width=True):
-            if not api_key_custos:
-                st.error("Por favor, insira sua Chave de API para usar a Inteligência Artificial.")
-            else:
-                with st.spinner("A IA está analisando suas transações..."):
-                    try:
-                        import google.genai as genai
-                        client = genai.Client(api_key=api_key_custos)
-
-                        txs_ia = conn.execute(
-                            "SELECT t.descricao, t.valor, c.nome, t.data FROM transacoes t "
-                            "LEFT JOIN categorias c ON t.categoria_id = c.id "
-                            "WHERE t.tipo = 'despesa' AND COALESCE(t.is_transferencia,0)=0 AND t.data LIKE ?",
-                            (f"{prefixo_mes}%",),
-                        ).fetchall()
-
-                        if not txs_ia:
-                            st.warning("Você não tem gastos registrados neste mês para analisar.")
-                        else:
-                            gastos_str = "\n".join([f"- {tx[3]}: {tx[0]} ({tx[2]}) -> R$ {tx[1]:.2f}" for tx in txs_ia])
-
-                            prompt = f"""
-                            Atue como um consultor financeiro especialista em eficiência e redução de custos pessoais.
-                            Resumo do mês:
-                            Receitas: R$ {rec_mes:.2f}
-                            Despesas: R$ {desp_mes:.2f}
-
-                            Lista detalhada de Despesas:
-                            {gastos_str}
-
-                            Sua tarefa:
-                            1. Identifique os 3 maiores gargalos ou gastos supérfluos.
-                            2. Sugira cortes ou trocas práticas com estimativa de economia mensal em R$.
-                            3. Dê uma nota de 0 a 10 para o controle de gastos deste mês.
-
-                            Formate a resposta usando Markdown claro e objetivo.
-                            """
-
-                            response = client.models.generate_content(
-                                model='gemini-2.5-flash',
-                                contents=prompt,
-                            )
-                            with st.container(border=True):
-                                st.markdown("#### 🤖 Diagnóstico de Custos da IA")
-                                st.markdown(response.text)
-                    except Exception as e:
-                        st.error(f"Erro ao consultar a IA: {e}")
+        st.caption("A IA analisa seus gastos reais, histórico, orçamentos e contas fixas e sugere cortes práticos. "
+                   "O resultado fica salvo — não some ao clicar em outra coisa.")
+        ai.render_analise(
+            conn, ctx,
+            chave=f"custos:{prefixo_mes}",
+            titulo="✂️ Diagnóstico de Custos",
+            rotulo_botao="✨ Analisar gastos",
+            instrucao=(
+                f"Analise os gastos de {MESES_PT[mes_sel]}/{ano_sel} como consultor especialista em redução de custos.\n"
+                "1. Identifique os 3 maiores gargalos ou gastos supérfluos (cite valores e compare com o histórico).\n"
+                "2. Para cada um, sugira cortes ou trocas práticas com economia mensal estimada em R$.\n"
+                "3. Aponte categorias que estouraram o orçamento, se houver.\n"
+                "4. Some a economia potencial total por mês e por ano.\n"
+                "5. Dê uma nota de 0 a 10 para o controle de gastos do mês, justificando em uma linha.\n"
+                "Use Markdown com títulos curtos e uma tabela para os cortes sugeridos."
+            ),
+        )
 
     st.html("<br>")
 

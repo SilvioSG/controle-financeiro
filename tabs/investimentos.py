@@ -4,9 +4,10 @@ tabs/investimentos.py — Aba de Investimentos e simulador avançado com taxas d
 import streamlit as st
 import plotly.graph_objects as go
 
-from core.utils import fmt, PLOTLY_LAYOUT, get_taxas_bcb, get_gemini_api_key
+from core.utils import fmt, PLOTLY_LAYOUT, get_taxas_bcb
 from components.cards import sec
 from intelligence.simulator import simular_investimento
+from intelligence import ai
 
 
 def render(ctx):
@@ -52,53 +53,24 @@ def render(ctx):
 
     # ── IA Especialista ───────────────────────────────────────────────
     with st.expander("🤖 Consultar IA Especialista Financeiro (Gemini)", expanded=False):
-        st.markdown("O assistente analisará seu saldo atual, sua reserva, as taxas atuais do Banco Central e suas metas para montar uma carteira recomendada.")
-        saved_key = get_gemini_api_key()
-        if saved_key:
-            api_key = saved_key
-            st.caption("🔑 Chave da API Gemini carregada automaticamente.")
-        else:
-            api_key = st.text_input(
-                "Sua Chave de API do Google Gemini", type="password",
-                key="gemini_key",
-                help="Pegue sua chave gratuitamente no Google AI Studio (aistudio.google.com) ou salve em [gemini] api_key no secrets.toml.",
-            )
-            if api_key:
-                st.session_state["gemini_api_key_shared"] = api_key
-
-        if st.button("✨ Gerar Recomendação de Carteira", type="primary", use_container_width=True):
-            if not api_key:
-                st.error("Por favor, insira sua Chave de API para usar a Inteligência Artificial.")
-            else:
-                with st.spinner("A IA está analisando suas finanças e o cenário macroeconômico..."):
-                    try:
-                        import google.genai as genai
-                        client = genai.Client(api_key=api_key)
-
-                        metas_ativas = conn.execute("SELECT nome, valor_meta, valor_atual FROM metas").fetchall()
-                        metas_str = ", ".join(
-                            [f"{m[0]} (Alvo: {fmt(m[1])}, Atual: {fmt(m[2])})" for m in metas_ativas]
-                        ) if metas_ativas else "Nenhuma meta cadastrada"
-
-                        prompt = f"""
-                        Atue como um planejador financeiro CFP brasileiro sênior e didático.
-                        Dados financeiros ATUAIS do usuário:
-                        - Saldo Livre no Mês: {fmt(saldo_total)}
-                        - Valor Guardado na Reserva de Emergência: {fmt(saldo_reserva)}
-                        - Metas Financeiras: {metas_str}
-                        - Cenário atual: Selic em {selic_atual:.2f}% a.a., CDI em {cdi_atual:.2f}% a.a., IPCA em {ipca_atual:.2f}% a.a.
-
-                        1. Avalie rapidamente se a relação reserva vs saldo livre está saudável.
-                        2. Sugira uma alocação percentual prática para o Saldo Livre (ex: % em Liquidez, % em IPCA+, % em Prefixado/LCI/LCA ou FIIs).
-                        3. Dê uma estratégia direta para atingir as metas mais rápido aproveitando os juros compostos.
-                        Responda em Markdown bem estruturado.
-                        """
-                        response = client.models.generate_content(model='gemini-2.5-flash', contents=prompt)
-                        with st.container(border=True):
-                            st.markdown("#### 🤖 Plano Recomendado pelo Consultor IA")
-                            st.markdown(response.text)
-                    except Exception as e:
-                        st.error(f"Erro na comunicação com a IA: {e}. Verifique sua chave de API.")
+        st.caption("A IA considera o saldo real das suas contas, a reserva, a sobra média mensal, as metas "
+                   "e as taxas atuais do Banco Central para sugerir uma carteira.")
+        ai.render_analise(
+            conn, ctx,
+            chave=f"carteira:{ctx['prefixo_mes']}",
+            titulo="💼 Plano de Investimentos Recomendado",
+            rotulo_botao="✨ Gerar recomendação",
+            instrucao=(
+                "Atue como planejador financeiro CFP. Com base nos dados:\n"
+                "1. Avalie a reserva de emergência (meses de cobertura vs ideal de 6) e quanto falta, se faltar.\n"
+                "2. Identifique o dinheiro disponível para investir: saldo parado nas contas que NÃO são reserva "
+                "e a sobra média mensal dos últimos meses.\n"
+                "3. Sugira uma alocação percentual prática (liquidez/Tesouro Selic, IPCA+, prefixado, LCI/LCA, FIIs/ações) "
+                "adequada a um perfil moderado, em uma tabela com % e valor em R$.\n"
+                f"4. Considere Selic {selic_atual:.2f}%, CDI {cdi_atual:.2f}% e IPCA {ipca_atual:.2f}% e a tributação (IR regressivo, isenções).\n"
+                "5. Dê uma estratégia mês a mês para atingir as metas cadastradas mais rápido, com prazos estimados."
+            ),
+        )
 
     # ── Dica de reserva ───────────────────────────────────────────────
     if saldo_reserva > 0:

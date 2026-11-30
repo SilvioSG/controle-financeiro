@@ -172,3 +172,13 @@ def clear_cache_transacoes():
     """Limpa o cache das funções cacheadas relacionadas a transações."""
     get_agrupamento_diario_mes.clear()
     get_agrupamento_mensal_ano.clear()
+    try:  # import tardio evita dependência circular com tabs.dashboard
+        from tabs.dashboard import _carregar_dados
+        _carregar_dados.clear()
+    except Exception:
+        pass
+    try:
+        from intelligence.ai import _snapshot
+        _snapshot.clear()
+    except Exception:
+        pass

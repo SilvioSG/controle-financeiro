@@ -12,7 +12,7 @@ import streamlit as st
 from core.utils import fmt, MESES_PT, processar_tags
 from core.models import get_contas, get_categorias, get_transacoes_mes, clear_cache_transacoes
 from components.cards import sec
-from intelligence.categorizer import sugerir_categoria, aprender_categoria
+from intelligence.categorizer import sugerir_categoria, aprender_categoria, categorizar_lote
 
 
 def _processar_recorrentes(conn, prefixo_mes):
@@ -267,7 +267,7 @@ def render(ctx):
 
                 # Resolver categoria caso esteja em modo Auto-detectar
                 if cat_choice == "AUTO":
-                    sug_id, _ = sugerir_categoria(conn, desc_tx)
+                    sug_id, _ = sugerir_categoria(conn, desc_tx, tipo=tipo_tx, usar_ia=True)
                     if sug_id:
                         cat_id = int(sug_id)
                     else:
@@ -349,10 +349,17 @@ def render(ctx):
                 st.dataframe(df_imp.head(5), use_container_width=True)
                 co2_keys = list(co2.keys())
                 c_imp = st.selectbox("Importar para a conta:", co2_keys, key="conta_csv")
+                from intelligence.ai import ia_disponivel
+                usar_ia_imp = st.toggle(
+                    "🤖 Categorizar com IA o que as regras não reconhecerem",
+                    value=ia_disponivel(), disabled=not ia_disponivel(),
+                    help="Requer a chave do Gemini. As descrições são enviadas em lote único ao Google Gemini.",
+                )
 
                 if st.button("✅ Confirmar Importação Inteligente", type="primary", use_container_width=True):
                     conta_id_imp = co2[c_imp]
-                    inseridos, ignorados = 0, 0
+                    ignorados = 0
+                    novos = []
                     for _, row in df_imp.iterrows():
                         dt = _parse_data_flex(row.get(col_dt, date.today().strftime("%Y-%m-%d")))
                         desc = str(row.get(col_desc, "Importado")).strip()
@@ -363,33 +370,39 @@ def render(ctx):
                             tp_raw = str(row[col_tp]).strip().lower()
                             tp = "receita" if tp_raw in ("receita", "crédito", "credito", "c", "entrada") else "despesa"
                         else:
-                            tp = "receita" if raw_v > 0 and fname.endswith(".ofx") else ("despesa" if raw_v < 0 else "despesa")
+                            tp = "receita" if raw_v > 0 and fname.endswith(".ofx") else "despesa"
 
                         if val <= 0:
                             continue
 
-                        # Verificar duplicidade (mesma data, descrição, valor e conta)
-                        ja_existe = conn.execute(
+                        # Verificar duplicidade (mesma data, descrição, valor e conta) — no banco e no próprio arquivo
+                        chave_dup = (dt, desc, round(val, 2))
+                        ja_existe = any((n[0], n[1], round(n[2], 2)) == chave_dup for n in novos) or conn.execute(
                             "SELECT 1 FROM transacoes WHERE data=? AND descricao=? AND ABS(valor - ?) < 0.01 AND conta_id=? LIMIT 1",
                             (dt, desc, val, conta_id_imp),
                         ).fetchone()
                         if ja_existe:
                             ignorados += 1
                             continue
+                        novos.append((dt, desc, val, tp))
 
-                        sug_cat_id, _ = sugerir_categoria(conn, desc)
-                        cat_id_imp = sug_cat_id if sug_cat_id else (int(categorias_df["id"].iloc[0]) if not categorias_df.empty else None)
+                    with st.spinner("Categorizando lançamentos..." + (" (com IA)" if usar_ia_imp else "")):
+                        mapa_cat, n_ia = categorizar_lote(conn, [(n[1], n[3]) for n in novos], usar_ia=usar_ia_imp)
 
+                    inseridos = 0
+                    for dt, desc, val, tp in novos:
+                        cat_id_imp = mapa_cat.get(desc)
                         if cat_id_imp:
                             conn.execute(
                                 "INSERT INTO transacoes (tipo,descricao,valor,data,categoria_id,conta_id,recorrente) "
                                 "VALUES (?,?,?,?,?,?,0)",
-                                (tp, desc, val, dt, cat_id_imp, conta_id_imp),
+                                (tp, desc, val, dt, int(cat_id_imp), conta_id_imp),
                             )
                             inseridos += 1
                     conn.commit()
                     clear_cache_transacoes()
-                    st.toast(f"✅ {inseridos} importadas ({ignorados} duplicadas ignoradas)!")
+                    extra_ia = f" · {n_ia} categorizadas pela IA" if n_ia else ""
+                    st.toast(f"✅ {inseridos} importadas ({ignorados} duplicadas ignoradas){extra_ia}!")
                     st.rerun()
             except Exception as e:
                 st.error(f"Erro ao processar arquivo: {e}")
